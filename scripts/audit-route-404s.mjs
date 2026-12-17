@@ -2,8 +2,8 @@
 import fs from 'node:fs';
 
 const paths = [
-  '/root/.pm2/logs/keycrm-sd-bridge-out-33.log',
-  '/root/.pm2/logs/keycrm-sd-bridge-out.log',
+  '/root/.pm2/logs/sirencall-bridge-out-33.log',
+  '/root/.pm2/logs/sirencall-bridge-out.log',
 ];
 const file = paths.find((p) => fs.existsSync(p));
 if (!file) {

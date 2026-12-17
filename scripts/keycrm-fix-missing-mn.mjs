@@ -14,7 +14,7 @@ const priceArg =
 
 function loadKey() {
   if (process.env.KEYCRM_API_KEY) return process.env.KEYCRM_API_KEY;
-  const dbPath = process.env.BRIDGE_DB || '/var/www/keycrm-sd-bridge/data/bridge.db';
+  const dbPath = process.env.BRIDGE_DB || '/var/www/sirencall-bridge/data/bridge.db';
   const db = new DatabaseSync(dbPath);
   return db.prepare('SELECT keycrm_api_key FROM accounts WHERE id=1').get().keycrm_api_key;
 }

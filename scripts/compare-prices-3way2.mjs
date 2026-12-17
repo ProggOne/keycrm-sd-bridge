@@ -7,8 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 const PRICE = process.env.PRICE_JSON || '/tmp/autostar-price-products.json';
 const BACKUP =
   process.env.BACKUP_JSON ||
-  '/var/www/keycrm-sd-bridge/data/backups/keycrm-products-2026-12-10T15-07-48-213Z.json';
-const DB = process.env.BRIDGE_DB || '/var/www/keycrm-sd-bridge/data/bridge.db';
+  '/var/www/sirencall-bridge/data/backups/keycrm-products-2026-12-10T15-07-48-213Z.json';
+const DB = process.env.BRIDGE_DB || '/var/www/sirencall-bridge/data/bridge.db';
 const TENANT = Number(process.env.TENANT_ID || 1);
 
 /** Pre-sync KeyCRM names → price SKU (from keycrm-sync-from-price.mjs). */

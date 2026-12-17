@@ -1,6 +1,6 @@
 #!/bin/bash
 set -eu
-cd /var/www/keycrm-sd-bridge
+cd /var/www/sirencall-bridge
 SEC=$(grep '^WEBHOOK_SECRET=' .env | cut -d= -f2- | tr -d '\r\n')
 
 echo '=== health ==='

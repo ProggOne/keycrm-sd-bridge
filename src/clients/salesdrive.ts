@@ -76,12 +76,13 @@ export async function updateRequest(
   });
 }
 
-/** Append a note in «Комунікації» — does not overwrite the Comment field. */
+/** Append a note in «Комунікації» — does not overwrite the Comment field.
+ * Root cause of empty notes: SD expects body `text`, not `note` (ignored → blank shell). */
 export async function addNote(orderId: string | number, note: string): Promise<unknown> {
   return jsonFetch(`${sdCreds().baseUrl}/api/order/note/`, {
     method: 'POST',
     headers: headers(),
-    body: JSON.stringify({ orderId: Number(orderId) || orderId, note }),
+    body: JSON.stringify({ orderId: Number(orderId) || orderId, text: note }),
     dryLabel: 'salesdrive.addNote',
   });
 }
@@ -90,9 +91,22 @@ export type SdProductUpsert = {
   id: string;
   sku: string;
   name: string;
+  /** Sell price (SD UI «Ціна»). */
   costPerItem?: number;
-  /** Best-effort; SalesDrive product-handler often ignores category. */
-  category?: { id: number; name: string };
+  /** Purchase cost / собівартість (Nexus `cost` → SD `costPrice`). */
+  costPrice?: number;
+  description?: string;
+  /** Product images — product-handler expects `{ fullsize }` objects, not bare URLs. */
+  images?: Array<{ fullsize: string }>;
+  /** Nexus sends category name only; id optional (SD may create/match by name). */
+  category?: { id?: number; name: string };
+  /** Website page URL (SD «Сторінка на сайті»). */
+  url?: string;
+  weight?: number;
+  volume?: number;
+  length?: number;
+  width?: number;
+  height?: number;
 };
 
 /** Create/update products in SD catalog. Uses /product-handler/ ( /api/product/update/ returns CSRF 403 ). */
@@ -126,6 +140,59 @@ export async function deleteProducts(ids: string[]): Promise<unknown> {
   });
 }
 
+export type SdProductListRow = {
+  id?: number | string;
+  sku?: string;
+  parameter?: string;
+  name?: string;
+  defaultPrice?: number;
+  active?: number;
+};
+
+type SdProductsPage = {
+  data?: SdProductListRow[];
+  pagination?: {
+    currentPage?: number;
+    pageCount?: number;
+    perPage?: number;
+    totalCount?: number;
+  };
+};
+
+/** Paginated GET /api/products/ (page size capped ~100 by SD). */
+export async function listProducts(pageSize = 100): Promise<SdProductListRow[]> {
+  const creds = sdCreds();
+  const formParam = creds.formId ? `formId=${encodeURIComponent(String(creds.formId))}&` : '';
+  const out: SdProductListRow[] = [];
+  let page = 1;
+  let pageCount = 1;
+  // SD: /api/products/ ≤ 20 req/min — stay under with ~3.2s gap.
+  const gapMs = 3200;
+  for (;;) {
+    let res: SdProductsPage | null = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        res = (await jsonFetch(
+          `${creds.baseUrl}/api/products/?${formParam}page=${page}&limit=${pageSize}`,
+          { headers: headers(), dryLabel: 'salesdrive.listProducts' },
+        )) as SdProductsPage;
+        break;
+      } catch (e) {
+        const status = (e as Error & { status?: number }).status;
+        if (status !== 429 || attempt === 3) throw e;
+        await new Promise((r) => setTimeout(r, 65_000));
+      }
+    }
+    const batch = Array.isArray(res?.data) ? res!.data! : [];
+    out.push(...batch);
+    pageCount = Number(res?.pagination?.pageCount) || pageCount;
+    if (page >= pageCount || batch.length === 0) break;
+    page += 1;
+    await new Promise((r) => setTimeout(r, gapMs));
+  }
+  return out;
+}
+
 export function extractSdOrderId(result: SdCreateResult): string | null {
   if (result.data?.orderId != null) return String(result.data.orderId);
   if (result.orderId != null) return String(result.orderId);
@@ -137,29 +204,20 @@ export function extractSdOrderId(result: SdCreateResult): string | null {
 export async function getRequest(orderId: string | number): Promise<Record<string, unknown> | null> {
   const creds = sdCreds();
   const formParam = creds.formId ? `formId=${encodeURIComponent(creds.formId)}&` : '';
-  // Prefer filter by id when supported; fall back to recent pages scan.
-  const tryUrls = [
-    `${creds.baseUrl}/api/order/list/?${formParam}filter[id]=${encodeURIComponent(String(orderId))}&page=1&limit=1`,
-    `${creds.baseUrl}/api/order/list/?${formParam}page=1&limit=100`,
-  ];
-  for (const url of tryUrls) {
-    try {
-      const res = (await jsonFetch(url, {
-        headers: headers(),
-        dryLabel: 'salesdrive.getRequest',
-      })) as { data?: Array<Record<string, unknown>> };
-      const rows = res.data || [];
-      const hit = rows.find((r) => String(r.id) === String(orderId));
-      if (hit) return hit;
-      // filter URL returned something else — try next
-      if (url.includes('filter[id]') && rows.length && String(rows[0].id) !== String(orderId)) {
-        continue;
-      }
-    } catch {
-      /* try next */
-    }
+  // One call only. Root cause of SD hourly 200 burn: fallback page=1&limit=100
+  // after every filter[id] — doubles traffic and still misses old ids outside top 100.
+  const url = `${creds.baseUrl}/api/order/list/?${formParam}filter[id]=${encodeURIComponent(String(orderId))}&page=1&limit=1`;
+  try {
+    const res = (await jsonFetch(url, {
+      headers: headers(),
+      dryLabel: 'salesdrive.getRequest',
+    })) as { data?: Array<Record<string, unknown>> };
+    const rows = res.data || [];
+    const hit = rows.find((r) => String(r.id) === String(orderId));
+    return hit || null;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 const statusMapCacheByAccount = new Map<number, Map<number, string>>();

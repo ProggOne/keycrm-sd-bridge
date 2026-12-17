@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 
-const db = new DatabaseSync(process.env.BRIDGE_DB || '/var/www/keycrm-sd-bridge/data/bridge.db');
+const db = new DatabaseSync(process.env.BRIDGE_DB || '/var/www/sirencall-bridge/data/bridge.db');
 const a = db.prepare('SELECT * FROM accounts WHERE id = 1').get();
 const API = a.keycrm_base_url;
 const KEY = a.keycrm_api_key;

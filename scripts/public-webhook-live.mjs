@@ -7,7 +7,7 @@ import { getDb, getSetting, initDb } from '../src/db.ts';
 import { refreshKeycrmStatusIds, resolvePipelineStatusNameById, resolvePipelineStatusId } from '../src/services/status-catalog.ts';
 import * as keycrm from '../src/clients/keycrm.ts';
 
-const base = 'https://keycrm-sd-bridge.sinomarket.com.ua';
+const base = 'https://sirencall-bridge.sinomarket.com.ua';
 initDb();
 await refreshKeycrmStatusIds();
 

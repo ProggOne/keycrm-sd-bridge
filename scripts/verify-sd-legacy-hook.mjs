@@ -7,7 +7,7 @@ import { runWithAccountAsync } from '../src/account-context.ts';
 import * as keycrm from '../src/clients/keycrm.ts';
 
 const T = 1;
-const BASE = process.env.BRIDGE_PUBLIC_URL || 'https://keycrm-sd-bridge.sinomarket.com.ua';
+const BASE = process.env.BRIDGE_PUBLIC_URL || 'https://sirencall-bridge.sinomarket.com.ua';
 
 initDb();
 const a = getDb().prepare('SELECT * FROM accounts WHERE id=?').get(T);

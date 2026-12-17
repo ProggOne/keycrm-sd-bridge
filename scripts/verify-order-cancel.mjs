@@ -10,7 +10,7 @@ import * as salesdrive from '../src/clients/salesdrive.ts';
 import { getDb, getSetting, initDb } from '../src/db.ts';
 import { refreshKeycrmStatusIds, resolvePipelineStatusId } from '../src/services/status-catalog.ts';
 
-const base = process.env.BRIDGE_PUBLIC_URL || 'https://keycrm-sd-bridge.sinomarket.com.ua';
+const base = process.env.BRIDGE_PUBLIC_URL || 'https://sirencall-bridge.sinomarket.com.ua';
 const secret = process.env.WEBHOOK_SECRET || '';
 
 initDb();

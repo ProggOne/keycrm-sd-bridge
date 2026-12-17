@@ -12,7 +12,7 @@ import {
   resolvePipelineStatusNameById,
 } from '../src/services/status-catalog.ts';
 
-const base = 'https://keycrm-sd-bridge.sinomarket.com.ua';
+const base = 'https://sirencall-bridge.sinomarket.com.ua';
 const results = [];
 
 function ok(name, pass, detail = '') {

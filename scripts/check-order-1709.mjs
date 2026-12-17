@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { DatabaseSync } from 'node:sqlite';
 
-const db = new DatabaseSync('/var/www/keycrm-sd-bridge/data/bridge.db');
+const db = new DatabaseSync('/var/www/sirencall-bridge/data/bridge.db');
 const link = db
   .prepare(
     `select * from links where keycrm_order_id = ? or keycrm_order_id = ?`,

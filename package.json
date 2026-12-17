@@ -1,12 +1,12 @@
 {
-  "name": "keycrm-sd-bridge",
+  "name": "sirencall-bridge",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
-    "test": "tsx --test src/sku.test.ts src/mapping.test.ts src/sync-guard.test.ts src/products-line.test.ts src/admin/session.test.ts src/bridge-behavior.test.ts src/sd-lead-payload.test.ts src/tenant-isolation.test.ts",
+    "test": "tsx --test src/sku.test.ts src/mapping.test.ts src/sync-guard.test.ts src/products-line.test.ts src/admin/session.test.ts src/bridge-behavior.test.ts src/sd-lead-payload.test.ts src/tenant-isolation.test.ts src/nexus-sync.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "engines": {

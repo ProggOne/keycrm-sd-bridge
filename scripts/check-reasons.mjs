@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 
-const db = new DatabaseSync('/var/www/keycrm-sd-bridge/data/bridge.db');
+const db = new DatabaseSync('/var/www/sirencall-bridge/data/bridge.db');
 try {
   console.log('reasons', db.prepare('select count(*) as c from salesdrive_rejection_reasons').get());
   console.log('sample', db.prepare('select id, name from salesdrive_rejection_reasons limit 5').all());

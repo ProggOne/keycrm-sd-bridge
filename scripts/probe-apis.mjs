@@ -30,6 +30,6 @@ await hit('sd-handler', `${base}/handler/`, {
     phone: '380000000000',
     externalId,
     getResultData: 1,
-    comment: 'probe from keycrm-sd-bridge — can delete',
+    comment: 'probe from sirencall-bridge — can delete',
   }),
 });

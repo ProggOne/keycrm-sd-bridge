@@ -22,7 +22,7 @@ import {
 } from '../src/services/status-catalog.ts';
 
 const T = 1;
-const BASE = process.env.BRIDGE_PUBLIC_URL || 'https://keycrm-sd-bridge.sinomarket.com.ua';
+const BASE = process.env.BRIDGE_PUBLIC_URL || 'https://sirencall-bridge.sinomarket.com.ua';
 const stamp = Date.now();
 const holes = [];
 const passes = [];

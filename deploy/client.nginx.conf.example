@@ -1,5 +1,5 @@
 # Example nginx vhost for a second bridge client.
-# Copy → /etc/nginx/sites-available/keycrm-sd-bridge-CLIENT.conf
+# Copy → /etc/nginx/sites-available/sirencall-bridge-CLIENT.conf
 # Replace CLIENT / port / server_name; then enable + reload nginx.
 # TLS: certbot --nginx -d bridge-CLIENT.example.com
 

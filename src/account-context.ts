@@ -3,8 +3,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 export type AccountCreds = {
   id: number;
   login: string;
+  /** keycrm = Autostar path; nexus = Nexus→SD form 15 path. */
+  accountType: 'keycrm' | 'nexus';
   keycrm: { apiKey: string; baseUrl: string; appBaseUrl: string };
   salesdrive: { baseUrl: string; apiKey: string; formId: string };
+  nexus?: { baseUrl: string; apiToken: string };
   webhookSecret: string;
 };
 

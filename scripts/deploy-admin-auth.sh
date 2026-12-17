@@ -1,7 +1,7 @@
 #!/bin/bash
 set -eu
 SRC=/tmp/bridge-admin-deploy
-APP=/var/www/keycrm-sd-bridge
+APP=/var/www/sirencall-bridge
 
 cp "$SRC/config.ts" "$APP/src/config.ts"
 cp "$SRC/server.ts" "$APP/src/server.ts"
@@ -26,9 +26,9 @@ if ! grep -q '^SESSION_SECRET=' "$ENV"; then
   echo "SESSION_SECRET=JECwQkuKS7YjBzb3StGB8DvkYc6UB6Kv" >> "$ENV"
 fi
 
-pm2 restart keycrm-sd-bridge --update-env
+pm2 restart sirencall-bridge --update-env
 sleep 2
-curl -sS -o /tmp/admin-login.html -w 'login_http:%{http_code}\n' https://keycrm-sd-bridge.sinomarket.com.ua/admin/login
+curl -sS -o /tmp/admin-login.html -w 'login_http:%{http_code}\n' https://sirencall-bridge.sinomarket.com.ua/admin/login
 grep -q 'Пароль' /tmp/admin-login.html && echo 'login_page:ok' || echo 'login_page:missing'
-curl -sS -o /dev/null -w 'maps_nologin:%{http_code}\n' https://keycrm-sd-bridge.sinomarket.com.ua/admin/maps
+curl -sS -o /dev/null -w 'maps_nologin:%{http_code}\n' https://sirencall-bridge.sinomarket.com.ua/admin/maps
 echo done

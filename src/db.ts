@@ -57,8 +57,247 @@ export function initDb(dbPath = cfg.dbPath): DatabaseSync {
   migrateLegacySchema();
   ensureTenantTables();
   ensureProductsColumns();
+  ensureNexusAccountColumns();
+  ensureNexusLinksTable();
+  ensureNexusProductFpTable();
+  ensureNexusDeliveriesTable();
+  ensureAdminUsersTable();
   seedBootstrapAccount();
   return db;
+}
+
+/** Human UI logins. Company credentials stay in accounts — never rewritten here. */
+export function ensureAdminUsersTable(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS admin_users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      login TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'admin',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+}
+
+/** Nexus account type + API fields. KeyCRM accounts keep defaults; KC path untouched. */
+function ensureNexusAccountColumns(): void {
+  if (!tableExists('accounts')) return;
+  if (!tableHasColumn('accounts', 'account_type')) {
+    db.exec(`ALTER TABLE accounts ADD COLUMN account_type TEXT NOT NULL DEFAULT 'keycrm'`);
+  }
+  if (!tableHasColumn('accounts', 'nexus_base_url')) {
+    db.exec(`ALTER TABLE accounts ADD COLUMN nexus_base_url TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!tableHasColumn('accounts', 'nexus_api_token')) {
+    db.exec(`ALTER TABLE accounts ADD COLUMN nexus_api_token TEXT NOT NULL DEFAULT ''`);
+  }
+}
+
+function ensureNexusLinksTable(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS nexus_links (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id INTEGER NOT NULL,
+      nexus_id TEXT NOT NULL,
+      sd_order_id TEXT NOT NULL,
+      payment_status TEXT,
+      ttn TEXT,
+      updated_at TEXT NOT NULL,
+      UNIQUE (tenant_id, nexus_id),
+      UNIQUE (tenant_id, sd_order_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_nexus_links_tenant ON nexus_links(tenant_id);
+  `);
+}
+
+/** Nightly catalog fingerprint per SKU (v3|title|price|cost|image|…|desc|weightKg|dims). */
+function ensureNexusProductFpTable(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS nexus_product_fp (
+      tenant_id INTEGER NOT NULL,
+      sku TEXT NOT NULL,
+      fp TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (tenant_id, sku)
+    );
+  `);
+}
+
+/** Idempotency for Nexus webhook retries (header X-Nexus-Delivery). */
+function ensureNexusDeliveriesTable(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS nexus_deliveries (
+      tenant_id INTEGER NOT NULL,
+      delivery_id TEXT NOT NULL,
+      nexus_id TEXT,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (tenant_id, delivery_id)
+    );
+  `);
+}
+
+export function findNexusDelivery(
+  tenantId: number,
+  deliveryId: string,
+): { tenant_id: number; delivery_id: string; nexus_id: string | null; created_at: string } | undefined {
+  const tid = assertTenantId(tenantId);
+  const id = String(deliveryId || '').trim();
+  if (!id) return undefined;
+  return getDb()
+    .prepare('SELECT * FROM nexus_deliveries WHERE tenant_id = ? AND delivery_id = ?')
+    .get(tid, id) as
+    | { tenant_id: number; delivery_id: string; nexus_id: string | null; created_at: string }
+    | undefined;
+}
+
+export function insertNexusDelivery(input: {
+  tenantId: number;
+  deliveryId: string;
+  nexusId?: string | null;
+}): boolean {
+  const tid = assertTenantId(input.tenantId);
+  const deliveryId = String(input.deliveryId || '').trim();
+  if (!deliveryId) return false;
+  try {
+    getDb()
+      .prepare(
+        `INSERT INTO nexus_deliveries (tenant_id, delivery_id, nexus_id, created_at)
+         VALUES (?, ?, ?, ?)`,
+      )
+      .run(tid, deliveryId, input.nexusId ?? null, new Date().toISOString());
+    return true;
+  } catch {
+    // UNIQUE → already seen
+    return false;
+  }
+}
+
+export type NexusLinkRow = {
+  id: number;
+  tenant_id: number;
+  nexus_id: string;
+  sd_order_id: string;
+  payment_status: string | null;
+  ttn: string | null;
+  updated_at: string;
+};
+
+export function findNexusLinkByNexusId(
+  tenantId: number,
+  nexusId: string,
+): NexusLinkRow | undefined {
+  const tid = assertTenantId(tenantId);
+  return getDb()
+    .prepare('SELECT * FROM nexus_links WHERE tenant_id = ? AND nexus_id = ?')
+    .get(tid, nexusId) as NexusLinkRow | undefined;
+}
+
+export function findNexusLinkBySd(
+  tenantId: number,
+  sdOrderId: string,
+): NexusLinkRow | undefined {
+  const tid = assertTenantId(tenantId);
+  return getDb()
+    .prepare('SELECT * FROM nexus_links WHERE tenant_id = ? AND sd_order_id = ?')
+    .get(tid, sdOrderId) as NexusLinkRow | undefined;
+}
+
+export function listNexusLinks(tenantId: number): NexusLinkRow[] {
+  const tid = assertTenantId(tenantId);
+  return getDb()
+    .prepare('SELECT * FROM nexus_links WHERE tenant_id = ? ORDER BY id')
+    .all(tid) as NexusLinkRow[];
+}
+
+export function listNexusLinksMissingTtn(tenantId: number): NexusLinkRow[] {
+  const tid = assertTenantId(tenantId);
+  return getDb()
+    .prepare(
+      `SELECT * FROM nexus_links
+       WHERE tenant_id = ? AND (ttn IS NULL OR TRIM(ttn) = '')
+       ORDER BY id`,
+    )
+    .all(tid) as NexusLinkRow[];
+}
+
+export function upsertNexusLink(input: {
+  tenantId: number;
+  nexusId: string;
+  sdOrderId: string;
+  paymentStatus?: string | null;
+  ttn?: string | null;
+}): NexusLinkRow {
+  const tenantId = assertTenantId(input.tenantId);
+  const now = new Date().toISOString();
+  const existing =
+    findNexusLinkByNexusId(tenantId, input.nexusId) ||
+    findNexusLinkBySd(tenantId, input.sdOrderId);
+  if (existing) {
+    getDb()
+      .prepare(
+        `UPDATE nexus_links SET
+           nexus_id = ?, sd_order_id = ?,
+           payment_status = COALESCE(?, payment_status),
+           ttn = COALESCE(?, ttn),
+           updated_at = ?
+         WHERE id = ? AND tenant_id = ?`,
+      )
+      .run(
+        input.nexusId,
+        input.sdOrderId,
+        input.paymentStatus ?? null,
+        input.ttn ?? null,
+        now,
+        existing.id,
+        tenantId,
+      );
+    return findNexusLinkByNexusId(tenantId, input.nexusId)!;
+  }
+  getDb()
+    .prepare(
+      `INSERT INTO nexus_links (tenant_id, nexus_id, sd_order_id, payment_status, ttn, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      tenantId,
+      input.nexusId,
+      input.sdOrderId,
+      input.paymentStatus ?? null,
+      input.ttn ?? null,
+      now,
+    );
+  return findNexusLinkByNexusId(tenantId, input.nexusId)!;
+}
+
+export function getNexusProductFpMap(tenantId: number): Map<string, string> {
+  const tid = assertTenantId(tenantId);
+  const rows = getDb()
+    .prepare('SELECT sku, fp FROM nexus_product_fp WHERE tenant_id = ?')
+    .all(tid) as Array<{ sku: string; fp: string }>;
+  return new Map(rows.map((r) => [r.sku, r.fp]));
+}
+
+/** Replace all fingerprints for tenant (transaction). */
+export function replaceNexusProductFpMap(tenantId: number, fps: Map<string, string>): void {
+  const tid = assertTenantId(tenantId);
+  const now = new Date().toISOString();
+  const db = getDb();
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM nexus_product_fp WHERE tenant_id = ?').run(tid);
+    const ins = db.prepare(
+      'INSERT INTO nexus_product_fp (tenant_id, sku, fp, updated_at) VALUES (?, ?, ?, ?)',
+    );
+    for (const [sku, fp] of fps) {
+      if (!sku) continue;
+      ins.run(tid, sku, fp, now);
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
 }
 
 /** Offer parent + KC category for lasting catalog sync (not one-shot fixes). */
@@ -435,7 +674,7 @@ function seedBootstrapAccount(): void {
 
   const now = new Date().toISOString();
   // Login for seed account (CLIENT_CODE stays for SKU prefix, not login).
-  const login = 'admin1';
+  const login = 'autostar';
   const info = db
     .prepare(
       `INSERT INTO accounts (

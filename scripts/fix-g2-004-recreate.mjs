@@ -5,7 +5,7 @@
 import { DatabaseSync } from 'node:sqlite';
 
 const API = process.env.KEYCRM_BASE_URL || 'https://openapi.keycrm.app/v1';
-const db = new DatabaseSync(process.env.BRIDGE_DB || '/var/www/keycrm-sd-bridge/data/bridge.db');
+const db = new DatabaseSync(process.env.BRIDGE_DB || '/var/www/sirencall-bridge/data/bridge.db');
 const KEY = db.prepare('SELECT keycrm_api_key FROM accounts WHERE id = 1').get().keycrm_api_key;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

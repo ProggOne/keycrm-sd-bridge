@@ -1,6 +1,6 @@
 /**
  * One live application: create lead, walk all mapped pipeline + order statuses.
- * Run on prod: cd /var/www/keycrm-sd-bridge && node --import tsx scripts/status-walk-test.mjs
+ * Run on prod: cd /var/www/sirencall-bridge && node --import tsx scripts/status-walk-test.mjs
  */
 import { initDb, getDb, getSetting } from '../src/db.ts';
 import { runWithAccountAsync } from '../src/account-context.ts';
@@ -13,7 +13,7 @@ import {
 } from '../src/services/status-catalog.ts';
 
 const T = 1;
-const BASE = process.env.BRIDGE_PUBLIC_URL || 'https://keycrm-sd-bridge.sinomarket.com.ua';
+const BASE = process.env.BRIDGE_PUBLIC_URL || 'https://sirencall-bridge.sinomarket.com.ua';
 const stamp = Date.now();
 const results = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

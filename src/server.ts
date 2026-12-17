@@ -3,13 +3,22 @@ import formbody from '@fastify/formbody';
 import cron from 'node-cron';
 import { runWithAccountAsync } from './account-context.js';
 import {
+  authenticateAdminUser,
+  getAdminUserById,
+  seedAdminUsers,
+} from './admin-users.js';
+import {
   accountHasApiKeys,
   accountToCreds,
-  authenticateAccount,
   createAccount,
+  defaultCompanyId,
   getAccountById,
+  isNexusAccount,
   listAccounts,
+  listKeycrmAccounts,
+  listNexusAccounts,
   updateAccountCredentials,
+  type AccountType,
 } from './accounts.js';
 import {
   addOrderMap,
@@ -53,7 +62,14 @@ import {
 } from './admin/session.js';
 import { cfg } from './config.js';
 import { initDb, logAdminAction, seedTenantDefaults } from './db.js';
+import { randomSecret } from './password.js';
 import { runProductImport } from './services/products.js';
+import {
+  handleNexusHook,
+  pollNexusOrdersSince,
+  syncNexusProductsNightly,
+  syncNexusTtnWriteback,
+} from './services/nexus-sync.js';
 import {
   handleKeycrmHook,
   handleSalesdriveHook,
@@ -61,6 +77,7 @@ import {
 } from './services/sync.js';
 
 initDb();
+seedAdminUsers();
 
 const app = Fastify({ logger: true });
 await app.register(formbody);
@@ -70,6 +87,8 @@ type AdminReq = {
   adminSession?: string;
   accountId?: number;
   accountLogin?: string;
+  userId?: number;
+  userLogin?: string;
 };
 
 function sessionFromReq(req: { headers: Record<string, unknown> }): string | null {
@@ -90,9 +109,13 @@ function requireCsrf(req: { body?: unknown }, sessionCookie: string): boolean {
 }
 
 function accountIdOf(req: AdminReq): number {
-  const id = req.accountId ?? sessionPayload(req)?.accountId;
-  if (!id) throw new Error('no account in session');
+  const id = req.accountId ?? sessionPayload(req)?.companyId ?? sessionPayload(req)?.accountId;
+  if (!id) throw new Error('no company in session');
   return id;
+}
+
+function userLoginOf(req: AdminReq): string {
+  return String(req.userLogin || req.accountLogin || '');
 }
 
 async function withAccount<T>(accountId: number, fn: () => Promise<T>): Promise<T> {
@@ -203,27 +226,83 @@ app.post<{ Params: { accountId: string } }>('/hooks/salesdrive/:accountId', asyn
   );
 });
 
+async function handleNexusHttp(
+  accountId: number,
+  body: unknown,
+  query: { secret?: string },
+  reply: FastifyReply,
+  log: FastifyBaseLogger,
+  deliveryId?: string,
+) {
+  const account = getAccountById(accountId);
+  if (!account) return reply.code(404).send({ ok: false, detail: 'unknown account' });
+  if (!isNexusAccount(account)) {
+    return reply.code(404).send({ ok: false, detail: 'not a nexus account' });
+  }
+  // Optional secret (same as SD hook) — if Nexus cannot send it, leave empty on account.
+  if (account.webhook_secret && query.secret && query.secret !== account.webhook_secret) {
+    return reply.code(401).send({ ok: false, detail: 'bad secret' });
+  }
+  if (body == null || typeof body !== 'object') {
+    return reply.code(400).send({ ok: false, detail: 'JSON body required' });
+  }
+  try {
+    const result = await runWithAccountAsync(accountToCreds(account), () =>
+      handleNexusHook(accountId, body as never, deliveryId),
+    );
+    // 200 on success and on duplicates — Nexus retries up to 8× unless they get 200.
+    return reply.code(result.ok ? 200 : 422).send(result);
+  } catch (e) {
+    log.error(e);
+    return reply.code(500).send({ ok: false, detail: String(e) });
+  }
+}
+
+/** Nexus order.created → SalesDrive form 15. Isolated from KeyCRM hooks. */
+app.post<{ Params: { accountId: string } }>('/hooks/nexus/:accountId', async (req, reply) => {
+  const accountId = parseHookAccountId(req.params.accountId);
+  if (accountId == null) return reply.code(404).send({ ok: false, detail: 'unknown account' });
+  const deliveryId = String(req.headers['x-nexus-delivery'] || '').trim();
+  return handleNexusHttp(
+    accountId,
+    req.body,
+    req.query as { secret?: string },
+    reply,
+    req.log,
+    deliveryId || undefined,
+  );
+});
+
 app.get('/admin/login', async (_req, reply) => {
   return reply.type('text/html').send(adminLoginPage());
 });
 
 app.post('/admin/login', async (req, reply) => {
   const body = req.body as { login?: string; password?: string };
-  const account = authenticateAccount(String(body.login || ''), String(body.password || ''));
-  if (!account) {
+  const user = authenticateAdminUser(String(body.login || ''), String(body.password || ''));
+  if (!user) {
     return reply.code(401).type('text/html').send(adminLoginPage('Невірний логін або пароль'));
   }
+  const companyId = defaultCompanyId();
+  if (companyId == null) {
+    return reply
+      .code(500)
+      .type('text/html')
+      .send(adminLoginPage('Немає жодної компанії в БД'));
+  }
+  const company = getAccountById(companyId)!;
   logAdminAction({
-    tenantId: account.id,
-    actorLogin: account.login,
+    tenantId: company.id,
+    actorLogin: user.login,
     action: 'login',
+    detail: `company=${company.login}`,
   });
-  const value = createSessionCookie(account.id);
+  const value = createSessionCookie(user.id, company.id);
   void reply.header('Set-Cookie', sessionCookieHeader(value));
-  if (!accountHasApiKeys(account)) {
+  if (!accountHasApiKeys(company)) {
     return reply.redirect('/admin/setup');
   }
-  return reply.redirect('/admin/maps');
+  return reply.redirect(isNexusAccount(company) ? '/admin/events' : '/admin/maps');
 });
 
 app.addHook('onRequest', async (req, reply) => {
@@ -241,10 +320,12 @@ app.addHook('onRequest', async (req, reply) => {
 
   const payload = verifySessionCookie(session);
   if (!payload) {
+    void reply.header('Set-Cookie', clearSessionCookieHeader());
     return reply.redirect('/admin/login');
   }
-  const account = getAccountById(payload.accountId);
-  if (!account) {
+  const user = getAdminUserById(payload.userId);
+  const account = getAccountById(payload.companyId);
+  if (!user || !account) {
     void reply.header('Set-Cookie', clearSessionCookieHeader());
     return reply.redirect('/admin/login');
   }
@@ -252,12 +333,16 @@ app.addHook('onRequest', async (req, reply) => {
   (req as AdminReq).adminSession = session;
   (req as AdminReq).accountId = account.id;
   (req as AdminReq).accountLogin = account.login;
+  (req as AdminReq).userId = user.id;
+  (req as AdminReq).userLogin = user.login;
 
-  // Force setup until API keys exist (except setup/logout themselves).
+  // Force setup until API keys exist (except setup/logout/company switch).
   if (
     !accountHasApiKeys(account) &&
     path !== '/admin/setup' &&
     path !== '/admin/logout' &&
+    path !== '/admin/company/switch' &&
+    path !== '/admin/accounts' &&
     !path.startsWith('/admin/setup')
   ) {
     if (req.method === 'GET' || req.method === 'HEAD') {
@@ -282,8 +367,31 @@ function csrfOf(req: AdminReq): string {
 }
 
 function layoutLogin(req: AdminReq): string | undefined {
-  return req.accountLogin;
+  // Badge shows human user; company is in the switcher.
+  return req.userLogin || req.accountLogin;
 }
+
+app.post('/admin/company/switch', async (req, reply) => {
+  const userId = (req as AdminReq).userId;
+  const actor = userLoginOf(req as AdminReq);
+  if (!userId) return reply.redirect('/admin/login');
+  const body = req.body as { company_id?: string };
+  const companyId = Number(body.company_id);
+  const company = getAccountById(companyId);
+  if (!company) {
+    return reply.redirect('/admin/accounts?error=' + encodeURIComponent('Невідома компанія'));
+  }
+  const value = createSessionCookie(userId, company.id);
+  void reply.header('Set-Cookie', sessionCookieHeader(value));
+  logAdminAction({
+    tenantId: company.id,
+    actorLogin: actor,
+    action: 'company.switch',
+    detail: `company=${company.login} id=${company.id}`,
+  });
+  if (!accountHasApiKeys(company)) return reply.redirect('/admin/setup');
+  return reply.redirect(isNexusAccount(company) ? '/admin/events' : '/admin/maps');
+});
 
 app.get('/admin', async (req, reply) => {
   const q = req.query as { notice?: string };
@@ -335,20 +443,24 @@ app.post('/admin/setup', async (req, reply) => {
   const body = req.body as Record<string, string | undefined>;
   const current = getAccountById(tenantId);
   if (!current) return reply.redirect('/admin/login');
+  const accountType = (body.account_type === 'nexus' ? 'nexus' : current.account_type || 'keycrm') as AccountType;
   updateAccountCredentials(tenantId, {
+    accountType,
     keycrmApiKey: body.keycrm_api_key?.trim() || current.keycrm_api_key,
     keycrmBaseUrl: body.keycrm_base_url?.trim() || current.keycrm_base_url,
     keycrmAppBaseUrl: body.keycrm_app_base_url?.trim() || current.keycrm_app_base_url,
     salesdriveBaseUrl: body.salesdrive_base_url?.trim() || current.salesdrive_base_url,
     salesdriveApiKey: body.salesdrive_api_key?.trim() || current.salesdrive_api_key,
     salesdriveFormId: body.salesdrive_form_id?.trim() || current.salesdrive_form_id,
+    nexusBaseUrl: body.nexus_base_url?.trim() || current.nexus_base_url,
+    nexusApiToken: body.nexus_api_token?.trim() || current.nexus_api_token,
     webhookSecret: body.webhook_secret?.trim() || current.webhook_secret,
   });
   logAdminAction({
     tenantId,
-    actorLogin: String((req as AdminReq).accountLogin || current.login),
+    actorLogin: userLoginOf(req as AdminReq) || current.login,
     action: 'setup.save',
-    detail: 'оновлено credentials/URLs',
+    detail: `оновлено credentials/URLs type=${accountType}`,
   });
   return reply.redirect('/admin/setup?notice=' + encodeURIComponent('Збережено'));
 });
@@ -367,22 +479,28 @@ app.get('/admin/accounts', async (req, reply) => {
 
 app.post('/admin/accounts', async (req, reply) => {
   const tenantId = accountIdOf(req as AdminReq);
-  const actor = String((req as AdminReq).accountLogin || '');
-  const body = req.body as { login?: string; password?: string };
+  const actor = userLoginOf(req as AdminReq);
+  const body = req.body as { login?: string; account_type?: string };
   try {
+    const accountType: AccountType =
+      body.account_type === 'nexus' || String(body.login || '').trim().toLowerCase() === 'nexus'
+        ? 'nexus'
+        : 'keycrm';
+    // Company rows are not logins — random unused password hash.
     const created = createAccount({
       login: String(body.login || ''),
-      password: String(body.password || ''),
+      password: randomSecret(),
+      accountType,
     });
     seedTenantDefaults(created.id);
     logAdminAction({
       tenantId,
       actorLogin: actor,
       action: 'account.create',
-      detail: `login=${created.login} id=${created.id}`,
+      detail: `company=${created.login} id=${created.id} type=${accountType}`,
     });
     return reply.redirect(
-      '/admin/accounts?notice=' + encodeURIComponent(`Створено акаунт #${created.id}`),
+      '/admin/accounts?notice=' + encodeURIComponent(`Створено компанію #${created.id}`),
     );
   } catch (e) {
     return reply.type('text/html').send(
@@ -396,7 +514,7 @@ app.post('/admin/accounts', async (req, reply) => {
 
 app.post('/admin/logout', async (req, reply) => {
   const tenantId = (req as AdminReq).accountId;
-  const actor = (req as AdminReq).accountLogin;
+  const actor = userLoginOf(req as AdminReq);
   if (tenantId != null && actor) {
     logAdminAction({ tenantId, actorLogin: actor, action: 'logout' });
   }
@@ -651,8 +769,9 @@ app.post('/admin/statuses/refresh', async (req, reply) => {
   return reply.redirect('/admin/maps');
 });
 
+// KeyCRM product import — never run for nexus accounts (isolation).
 cron.schedule('15 3 * * *', () => {
-  for (const account of listAccounts()) {
+  for (const account of listKeycrmAccounts()) {
     runWithAccountAsync(accountToCreds(account), () =>
       runProductImport(account.id, 'cron'),
     ).catch((e) => {
@@ -661,9 +780,9 @@ cron.schedule('15 3 * * *', () => {
   }
 });
 
-// KeyCRM has no product-change webhook — poll linked orders every 2m.
+// KeyCRM has no product-change webhook — poll linked orders every 2m (keycrm only).
 cron.schedule('*/2 * * * *', () => {
-  for (const account of listAccounts()) {
+  for (const account of listKeycrmAccounts()) {
     runWithAccountAsync(accountToCreds(account), () => syncLinkedOrderProducts(account.id))
       .then((r) => {
         if (r.synced > 0) app.log.info({ ...r, accountId: account.id }, 'order products poll');
@@ -674,5 +793,42 @@ cron.schedule('*/2 * * * *', () => {
   }
 });
 
+// Nexus fallback poll — once a minute (Nexus API only; cheap).
+cron.schedule('* * * * *', () => {
+  for (const account of listNexusAccounts()) {
+    runWithAccountAsync(accountToCreds(account), async () => {
+      const poll = await pollNexusOrdersSince(account.id);
+      if (poll.fetched > 0) app.log.info({ ...poll, accountId: account.id }, 'nexus orders poll');
+    }).catch((e) => {
+      app.log.error(e, `nexus poll failed account=${account.id}`);
+    });
+  }
+});
+
+// TTN SD→Nexus — every 5 min, capped inside syncNexusTtnWriteback (SD list quota).
+cron.schedule('*/5 * * * *', () => {
+  for (const account of listNexusAccounts()) {
+    runWithAccountAsync(accountToCreds(account), async () => {
+      const ttn = await syncNexusTtnWriteback(account.id);
+      if (ttn.written > 0 || ttn.checked > 0) {
+        app.log.info({ ...ttn, accountId: account.id }, 'nexus ttn writeback');
+      }
+    }).catch((e) => {
+      app.log.error(e, `nexus ttn failed account=${account.id}`);
+    });
+  }
+});
+
+// Nexus catalog — nightly ~00:05; fingerprint deltas + description scrape for changes only.
+cron.schedule('5 0 * * *', () => {
+  for (const account of listNexusAccounts()) {
+    runWithAccountAsync(accountToCreds(account), () => syncNexusProductsNightly(account.id))
+      .then((r) => app.log.info({ ...r, accountId: account.id }, 'nexus products nightly'))
+      .catch((e) => {
+        app.log.error(e, `nexus products nightly failed account=${account.id}`);
+      });
+  }
+});
+
 await app.listen({ port: cfg.port, host: cfg.host });
-app.log.info(`keycrm-sd-bridge on ${cfg.host}:${cfg.port} dryRun=${cfg.dryRun}`);
+app.log.info(`sirencall-bridge on ${cfg.host}:${cfg.port} dryRun=${cfg.dryRun}`);

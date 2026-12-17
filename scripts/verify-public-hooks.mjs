@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { cfg } from '../src/config.ts';
 
-const base = 'https://keycrm-sd-bridge.sinomarket.com.ua';
+const base = 'https://sirencall-bridge.sinomarket.com.ua';
 const h = await fetch(`${base}/health`);
 console.log('health', h.status, await h.text());
 

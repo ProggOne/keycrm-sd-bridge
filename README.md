@@ -1,10 +1,11 @@
-# keycrm-sd-bridge
+# sirencall-bridge
 
 Міст синхронізації **KeyCRM ↔ SalesDrive** для Autostar / SirenCall.
 
 Один процес обслуговує кілька акаунтів (tenant). Ключі API, мапи статусів і webhook-секрет живуть у SQLite і редагуються в адмінці.
 
-**Прод:** https://keycrm-sd-bridge.sinomarket.com.ua/
+**Прод:** https://sirencall-bridge.sinomarket.com.ua/  
+Поки CRM-хуки не переписані, старий хост теж живий: https://keycrm-sd-bridge.sinomarket.com.ua/
 
 ---
 
@@ -90,8 +91,8 @@ SalesDrive API-ключ створюй **на рівні бази заявок**
 Прод-приклади:
 
 ```
-https://keycrm-sd-bridge.sinomarket.com.ua/hooks/keycrm
-https://keycrm-sd-bridge.sinomarket.com.ua/hooks/salesdrive?secret=…
+https://sirencall-bridge.sinomarket.com.ua/hooks/keycrm
+https://sirencall-bridge.sinomarket.com.ua/hooks/salesdrive?secret=…
 ```
 
 KeyCRM automation зазвичай шле `{ "event":"lead.change_lead_status", "context":{ "id", "status_id", … } }` — міст сам резолвить назву статусу і підтягує картку через OpenAPI.
@@ -135,7 +136,7 @@ KeyCRM automation зазвичай шле `{ "event":"lead.change_lead_status", 
 На сервері (мінімум заявок: static + **1** live):
 
 ```bash
-cd /var/www/keycrm-sd-bridge
+cd /var/www/sirencall-bridge
 node --import tsx scripts/hole-hunt.mjs
 ```
 
@@ -159,15 +160,15 @@ node --import tsx scripts/audit-routes.mjs
 | | |
 |--|--|
 | Хост | `devvip3` |
-| Шлях | `/var/www/keycrm-sd-bridge` |
-| Процес | pm2 `keycrm-sd-bridge` → `127.0.0.1:8787` |
+| Шлях | `/var/www/sirencall-bridge` |
+| Процес | pm2 `sirencall-bridge` → `127.0.0.1:8787` |
 | Nginx | `deploy/sinomarket.nginx.conf` |
-| Публічний URL | https://keycrm-sd-bridge.sinomarket.com.ua/ |
+| Публічний URL | https://sirencall-bridge.sinomarket.com.ua/ |
 
 ```bash
 # деплой типовий
-scp -r src … devvip3:/var/www/keycrm-sd-bridge/
-ssh devvip3 'cd /var/www/keycrm-sd-bridge && pm2 restart keycrm-sd-bridge --update-env'
+scp -r src … devvip3:/var/www/sirencall-bridge/
+ssh devvip3 'cd /var/www/sirencall-bridge && pm2 restart sirencall-bridge --update-env'
 ```
 
 Конфіг процесу: `ecosystem.config.cjs`.

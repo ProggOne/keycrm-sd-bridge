@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { DatabaseSync } from 'node:sqlite';
 
 const phone = '0669325740';
-const db = new DatabaseSync('/var/www/keycrm-sd-bridge/data/bridge.db');
+const db = new DatabaseSync('/var/www/sirencall-bridge/data/bridge.db');
 
 console.log(
   'recent pipeline/order ok',

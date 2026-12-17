@@ -28,14 +28,14 @@ module.exports = {
   apps: [
     // Current sinomarket / autostargroup (CLIENT_CODE=110)
     bridgeApp({
-      name: 'keycrm-sd-bridge',
-      cwd: '/var/www/keycrm-sd-bridge',
+      name: 'sirencall-bridge',
+      cwd: '/var/www/sirencall-bridge',
       port: 8787,
     }),
 
     // --- template: second client (uncomment + set slug/port) ---
     // bridgeApp({
-    //   name: 'keycrm-sd-bridge-CLIENT',
+    //   name: 'sirencall-bridge-CLIENT',
     //   cwd: '/var/www/bridges/CLIENT',
     //   port: 8788,
     // }),

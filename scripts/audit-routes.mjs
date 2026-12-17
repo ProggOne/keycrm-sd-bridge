@@ -1,10 +1,10 @@
 /**
- * Exhaustive public route probe for keycrm-sd-bridge.
+ * Exhaustive public route probe for sirencall-bridge.
  * Run on prod: node --import tsx scripts/audit-routes.mjs
  */
 import { initDb, getDb } from '../src/db.ts';
 
-const BASE = process.env.BRIDGE_PUBLIC_URL || 'https://keycrm-sd-bridge.sinomarket.com.ua';
+const BASE = process.env.BRIDGE_PUBLIC_URL || 'https://sirencall-bridge.sinomarket.com.ua';
 const LOCAL = process.env.BRIDGE_LOCAL_URL || 'http://127.0.0.1:8787';
 
 initDb();
