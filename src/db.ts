@@ -210,17 +210,6 @@ export function listNexusLinks(tenantId: number): NexusLinkRow[] {
     .all(tid) as NexusLinkRow[];
 }
 
-export function listNexusLinksMissingTtn(tenantId: number): NexusLinkRow[] {
-  const tid = assertTenantId(tenantId);
-  return getDb()
-    .prepare(
-      `SELECT * FROM nexus_links
-       WHERE tenant_id = ? AND (ttn IS NULL OR TRIM(ttn) = '')
-       ORDER BY id`,
-    )
-    .all(tid) as NexusLinkRow[];
-}
-
 export function upsertNexusLink(input: {
   tenantId: number;
   nexusId: string;

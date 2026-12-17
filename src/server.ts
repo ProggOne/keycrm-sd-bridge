@@ -68,7 +68,6 @@ import {
   handleNexusHook,
   pollNexusOrdersSince,
   syncNexusProductsNightly,
-  syncNexusTtnWriteback,
 } from './services/nexus-sync.js';
 import {
   handleKeycrmHook,
@@ -801,20 +800,6 @@ cron.schedule('* * * * *', () => {
       if (poll.fetched > 0) app.log.info({ ...poll, accountId: account.id }, 'nexus orders poll');
     }).catch((e) => {
       app.log.error(e, `nexus poll failed account=${account.id}`);
-    });
-  }
-});
-
-// TTN SD→Nexus — every 5 min, capped inside syncNexusTtnWriteback (SD list quota).
-cron.schedule('*/5 * * * *', () => {
-  for (const account of listNexusAccounts()) {
-    runWithAccountAsync(accountToCreds(account), async () => {
-      const ttn = await syncNexusTtnWriteback(account.id);
-      if (ttn.written > 0 || ttn.checked > 0) {
-        app.log.info({ ...ttn, accountId: account.id }, 'nexus ttn writeback');
-      }
-    }).catch((e) => {
-      app.log.error(e, `nexus ttn failed account=${account.id}`);
     });
   }
 });

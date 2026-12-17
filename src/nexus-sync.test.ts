@@ -4,7 +4,6 @@ import {
   buildOnlinePaymentNote,
   buildSdPayloadFromNexusOrder,
   buildSdProductFromNexus,
-  extractTtnFromSdOrder,
   nexusProductFingerprint,
   parseNexusDimensionsCm,
   paymentStatusForLink,
@@ -228,17 +227,6 @@ test('buildSdPayloadFromNexusOrder: postomat → NP warehouse; courier → NP do
   assert.match(String(courier.comment), /НП адреса/);
   assert.match(String(courier.comment), /Хрещатик/);
   assert.doesNotMatch(String(courier.shipping_method), /courier/i);
-});
-
-test('extractTtnFromSdOrder: 14-digit trackingNumber', () => {
-  assert.equal(
-    extractTtnFromSdOrder({
-      ord_delivery_data: [{ trackingNumber: '20450000000000' }],
-    }),
-    '20450000000000',
-  );
-  assert.equal(extractTtnFromSdOrder({ ord_delivery_data: [{ trackingNumber: '123' }] }), null);
-  assert.equal(extractTtnFromSdOrder(null), null);
 });
 
 test('nexusProductFingerprint changes when price, image, desc or dims change', () => {

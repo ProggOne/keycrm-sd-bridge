@@ -6,7 +6,6 @@ import {
   getNexusProductFpMap,
   getSetting,
   insertNexusDelivery,
-  listNexusLinksMissingTtn,
   logEvent,
   replaceNexusProductFpMap,
   setSetting,
@@ -373,60 +372,8 @@ export async function handleNexusHook(
   return { ok: r.ok, detail: r.detail };
 }
 
-export function extractTtnFromSdOrder(sd: Record<string, unknown> | null): string | null {
-  if (!sd) return null;
-  const deliveries = Array.isArray(sd.ord_delivery_data) ? sd.ord_delivery_data : [];
-  for (const raw of deliveries) {
-    const d = raw as Record<string, unknown>;
-    const ttn = String(d.trackingNumber || d.ttn || '').trim();
-    if (/^\d{14}$/.test(ttn)) return ttn;
-  }
-  const top = String(sd.trackingNumber || sd.ttn || '').trim();
-  return /^\d{14}$/.test(top) ? top : null;
-}
-
-/**
- * Pull TTN from SD → Nexus for links still missing ttn.
- * Cap per run: SD hourly list limit is 200; old code checked ALL missing links
- * every minute × 2 GETs each → burned the quota in minutes.
- * ponytail: only newest N; late TTN on old cancelled tests may wait — raise cap or
- * add last_ttn_check if that becomes real.
- */
-export async function syncNexusTtnWriteback(
-  tenantId: number,
-  limit = 5,
-): Promise<{ checked: number; written: number; missing: number }> {
-  const all = listNexusLinksMissingTtn(tenantId);
-  // Prefer freshest (likely to gain TTN); skip hammering ancient test rows every tick.
-  const links = all
-    .slice()
-    .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
-    .slice(0, Math.max(0, limit));
-  let written = 0;
-  for (const link of links) {
-    const sd = await salesdrive.getRequest(link.sd_order_id);
-    const ttn = extractTtnFromSdOrder(sd);
-    if (!ttn) continue;
-    await nexus.patchTtn(link.nexus_id, { ttn, ttnStatus: 'створено' });
-    upsertNexusLink({
-      tenantId,
-      nexusId: link.nexus_id,
-      sdOrderId: link.sd_order_id,
-      ttn,
-    });
-    logEvent({
-      tenantId,
-      direction: 'sd→nexus',
-      entity: 'ttn',
-      entityId: link.nexus_id,
-      operation: 'patch',
-      result: 'ok',
-      detail: `ttn=${ttn} sd=${link.sd_order_id}`,
-    });
-    written += 1;
-  }
-  return { checked: links.length, written, missing: all.length };
-}
+// TTN SD→Nexus is NOT our job: manager creates TTN in SD on confirm → SD webhook → Nexus parses it.
+// Do not poll /api/order/list for tracking (burns SD rate limit).
 
 export async function pollNexusOrdersSince(
   tenantId: number,
