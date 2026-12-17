@@ -142,18 +142,6 @@ export async function getOrder(id: string): Promise<NexusOrder> {
   throw new Error(`nexus.getOrder: unexpected payload for ${id}`);
 }
 
-export async function patchTtn(
-  id: string,
-  body: { ttn: string; ttnStatus?: string; managerNote?: string },
-): Promise<unknown> {
-  return jsonFetch(`${baseUrl()}/orders/${encodeURIComponent(id)}/ttn`, {
-    method: 'PATCH',
-    headers: headers(),
-    body: JSON.stringify(body),
-    dryLabel: 'nexus.patchTtn',
-  });
-}
-
 type NexusProductsPage = {
   total?: number;
   offset?: number;
