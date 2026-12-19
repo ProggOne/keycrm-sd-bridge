@@ -257,7 +257,7 @@ async function handleNexusHttp(
   }
 }
 
-/** Nexus order.created → SalesDrive form 15. Isolated from KeyCRM hooks. */
+/** Nexus order.* / product.* → SalesDrive (form 15). Isolated from KeyCRM hooks. */
 app.post<{ Params: { accountId: string } }>('/hooks/nexus/:accountId', async (req, reply) => {
   const accountId = parseHookAccountId(req.params.accountId);
   if (accountId == null) return reply.code(404).send({ ok: false, detail: 'unknown account' });

@@ -289,6 +289,19 @@ export function replaceNexusProductFpMap(tenantId: number, fps: Map<string, stri
   }
 }
 
+/** Single-SKU fingerprint upsert (product.updated webhook). */
+export function upsertNexusProductFp(tenantId: number, sku: string, fp: string): void {
+  const tid = assertTenantId(tenantId);
+  const s = String(sku || '').trim();
+  if (!s) return;
+  getDb()
+    .prepare(
+      `INSERT INTO nexus_product_fp (tenant_id, sku, fp, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(tenant_id, sku) DO UPDATE SET fp = excluded.fp, updated_at = excluded.updated_at`,
+    )
+    .run(tid, s, String(fp || ''), new Date().toISOString());
+}
+
 /** Offer parent + KC category for lasting catalog sync (not one-shot fixes). */
 function ensureProductsColumns(): void {
   if (!tableExists('products')) return;

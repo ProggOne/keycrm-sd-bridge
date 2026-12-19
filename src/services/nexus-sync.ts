@@ -10,12 +10,14 @@ import {
   replaceNexusProductFpMap,
   setSetting,
   upsertNexusLink,
+  upsertNexusProductFp,
 } from '../db.js';
 import { splitPersonName } from './sync.js';
 
 export type NexusHookBody = {
   event?: string;
   order?: nexus.NexusOrder;
+  product?: nexus.NexusProduct;
 };
 
 const PAYMENT_METHOD_UA: Record<string, string> = {
@@ -254,6 +256,51 @@ function extractOrderFromBody(body: NexusHookBody | nexus.NexusOrder): nexus.Nex
   return null;
 }
 
+/** Hook body.product, or a bare product object with sku. */
+export function extractProductFromBody(
+  body: NexusHookBody | nexus.NexusProduct,
+): nexus.NexusProduct | null {
+  if (!body || typeof body !== 'object') return null;
+  const asHook = body as NexusHookBody;
+  if (asHook.product && typeof asHook.product === 'object') {
+    const sku = String(asHook.product.sku || '').trim();
+    if (sku) return asHook.product;
+  }
+  const asProduct = body as nexus.NexusProduct;
+  if (asHook.event && String(asHook.event).startsWith('product.')) {
+    const sku = String(asProduct.sku || '').trim();
+    if (sku && !asHook.product) return asProduct;
+  }
+  return null;
+}
+
+/** Upsert one Nexus catalog row into SD; skip SD write when fingerprint unchanged. */
+export async function ingestNexusProduct(
+  tenantId: number,
+  product: nexus.NexusProduct,
+): Promise<{ ok: boolean; detail: string; skipped?: boolean }> {
+  const row = buildSdProductFromNexus(product);
+  if (!row) return { ok: false, detail: 'product.sku required' };
+  const sku = row.sku;
+  const fp = nexusProductFingerprint(product);
+  const prev = getNexusProductFpMap(tenantId).get(sku);
+  if (prev === fp) {
+    return { ok: true, detail: `unchanged sku=${sku}`, skipped: true };
+  }
+  await salesdrive.upsertProducts([row]);
+  upsertNexusProductFp(tenantId, sku, fp);
+  logEvent({
+    tenantId,
+    direction: 'nexus→sd',
+    entity: 'product',
+    entityId: sku,
+    operation: 'upsert',
+    result: 'ok',
+    detail: prev ? 'updated' : 'created',
+  });
+  return { ok: true, detail: `upserted sku=${sku}` };
+}
+
 export async function ingestNexusOrder(
   tenantId: number,
   order: nexus.NexusOrder,
@@ -331,7 +378,7 @@ export async function ingestNexusOrder(
 /**
  * Nexus webhook ingest. Always prefer HTTP 200 on duplicates so their
  * retry (up to 8×, backoff 2/4/8 min) stops — dedupe by X-Nexus-Delivery
- * and by order.id (nexus_links).
+ * and by order.id (nexus_links) / product sku.
  */
 export async function handleNexusHook(
   tenantId: number,
@@ -339,12 +386,6 @@ export async function handleNexusHook(
   deliveryId?: string,
 ): Promise<{ ok: boolean; detail: string; duplicate?: boolean }> {
   const event = String(body.event || '');
-  const order = extractOrderFromBody(body);
-  if (!order) return { ok: false, detail: 'order payload required' };
-  if (event && event !== 'order.created' && event !== 'order.updated') {
-    return { ok: true, detail: `ignored event=${event}` };
-  }
-
   const deliveryKey = String(deliveryId || '').trim();
   if (deliveryKey && findNexusDelivery(tenantId, deliveryKey)) {
     return {
@@ -352,6 +393,30 @@ export async function handleNexusHook(
       detail: `duplicate delivery ${deliveryKey}`,
       duplicate: true,
     };
+  }
+
+  // product.updated / product.created → SD product-handler (one SKU).
+  if (event.startsWith('product.')) {
+    if (event !== 'product.updated' && event !== 'product.created') {
+      return { ok: true, detail: `ignored event=${event}` };
+    }
+    const product = extractProductFromBody(body);
+    if (!product) return { ok: false, detail: 'product payload required' };
+    const r = await ingestNexusProduct(tenantId, product);
+    if (r.ok && deliveryKey) {
+      insertNexusDelivery({
+        tenantId,
+        deliveryId: deliveryKey,
+        nexusId: String(product.sku || product.id || ''),
+      });
+    }
+    return { ok: r.ok, detail: r.detail };
+  }
+
+  const order = extractOrderFromBody(body);
+  if (!order) return { ok: false, detail: 'order payload required' };
+  if (event && event !== 'order.created' && event !== 'order.updated') {
+    return { ok: true, detail: `ignored event=${event}` };
   }
 
   // Retry of order.created after we already created → 200, no second SD write.

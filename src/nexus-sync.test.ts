@@ -4,6 +4,7 @@ import {
   buildOnlinePaymentNote,
   buildSdPayloadFromNexusOrder,
   buildSdProductFromNexus,
+  extractProductFromBody,
   nexusProductFingerprint,
   parseNexusDimensionsCm,
   paymentStatusForLink,
@@ -227,6 +228,23 @@ test('buildSdPayloadFromNexusOrder: postomat → NP warehouse; courier → NP do
   assert.match(String(courier.comment), /НП адреса/);
   assert.match(String(courier.comment), /Хрещатик/);
   assert.doesNotMatch(String(courier.shipping_method), /courier/i);
+});
+
+test('extractProductFromBody: nested product and product.* bare', () => {
+  assert.equal(extractProductFromBody({ event: 'order.updated', order: sampleOrder }), null);
+  assert.equal(extractProductFromBody({ event: 'product.updated' }), null);
+  const nested = extractProductFromBody({
+    event: 'product.updated',
+    product: { sku: 'BN012', title: 'TWS', price: 470 },
+  });
+  assert.equal(nested?.sku, 'BN012');
+  assert.equal(nested?.title, 'TWS');
+  const bare = extractProductFromBody({
+    event: 'product.created',
+    sku: 'BN099',
+    title: 'Bare',
+  } as never);
+  assert.equal(bare?.sku, 'BN099');
 });
 
 test('nexusProductFingerprint changes when price, image, desc or dims change', () => {
